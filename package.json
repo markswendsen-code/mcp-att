@@ -1,6 +1,6 @@
 {
   "name": "@striderlabs/mcp-att",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MCP server for AT&T telecom account management",
   "main": "dist/index.js",
   "bin": {
@@ -11,7 +11,12 @@
     "dev": "ts-node src/index.ts",
     "start": "node dist/index.js"
   },
-  "keywords": ["mcp", "att", "telecom", "account-management"],
+  "keywords": [
+    "mcp",
+    "att",
+    "telecom",
+    "account-management"
+  ],
   "author": "Strider Labs",
   "license": "MIT",
   "dependencies": {

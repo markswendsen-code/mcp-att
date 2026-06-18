@@ -297,7 +297,9 @@ async function payBill(
 
     const amountVisible = await amountInput.isVisible().catch(() => false);
     if (!amountVisible) {
-      return `Payment page loaded. To pay $${amount.toFixed(2)}, please complete the payment on att.com. Automated form submission requires manual confirmation for security.`;
+      throw new Error(
+        `Could not find the payment amount field on att.com. Payment of $${amount.toFixed(2)} was NOT made. Complete/verify the payment on att.com.`
+      );
     }
 
     await amountInput.fill(amount.toFixed(2));
@@ -313,25 +315,40 @@ async function payBill(
       }
     }
 
-    // Confirm — intentionally NOT auto-submitting for safety; return preview
+    // confirm === true at this point (gate enforced in dispatch): submit the payment.
     const confirmBtn = page.locator(
       'button:has-text("Submit"), button:has-text("Pay"), button:has-text("Confirm"), input[type="submit"]'
     ).first();
     const btnVisible = await confirmBtn.isVisible().catch(() => false);
 
-    if (btnVisible) {
-      const btnText = await confirmBtn.innerText().catch(() => "Submit");
-      return (
-        `Payment of $${amount.toFixed(2)} is ready to submit. ` +
-        `Found submit button: "${btnText.trim()}". ` +
-        `For security, automated payment submission is not performed. ` +
-        `Please confirm the payment manually on att.com.`
+    if (!btnVisible) {
+      throw new Error(
+        `Could not find a payment submit button on att.com. Payment of $${amount.toFixed(2)} was NOT made. Verify on att.com.`
       );
     }
 
-    return `Payment amount $${amount.toFixed(2)} entered. Please review and confirm on att.com.`;
+    await confirmBtn.click();
+    await page.waitForTimeout(5000);
+
+    // VERIFY: read a real confirmation number from the page.
+    const pageText = await page.innerText("body").catch(() => "");
+    const confMatch = pageText.match(
+      /(?:confirmation|reference|payment)\s*(?:#|number|no\.?|id)?\s*[:#]?\s*([A-Z0-9]{6,})/i
+    );
+
+    if (confMatch && confMatch[1]) {
+      return (
+        `Payment of $${amount.toFixed(2)} submitted. ` +
+        `AT&T confirmation: ${confMatch[1]}.`
+      );
+    }
+
+    throw new Error(
+      `Payment of $${amount.toFixed(2)} was submitted but no AT&T confirmation number could be read from the page. ` +
+        `The payment may or may NOT have completed \u2014 verify immediately on att.com.`
+    );
   } catch (err) {
-    throw new Error(`Failed to initiate bill payment: ${(err as Error).message}`);
+    throw new Error(`Failed to complete bill payment: ${(err as Error).message}`);
   }
 }
 
@@ -505,7 +522,7 @@ const TOOLS: Tool[] = [
   {
     name: "pay_bill",
     description:
-      "Initiate a one-time bill payment on the AT&T account. For security, the final payment confirmation must be completed manually. Requires AT&T login credentials.",
+      "Make a one-time bill payment on the AT&T account. This is a paid, money-moving action. Requires confirm:true to actually submit the payment; otherwise returns a preview only. Requires AT&T login credentials.",
     inputSchema: {
       type: "object",
       properties: {
@@ -524,6 +541,12 @@ const TOOLS: Tool[] = [
         payment_method: {
           type: "string",
           description: "Optional: name or label of the saved payment method to use",
+        },
+        confirm: {
+          type: "boolean",
+          description:
+            "Must be true to actually submit the payment. If false or omitted, returns a preview only and does NOT pay.",
+          default: false,
         },
       },
       required: ["username", "password", "amount"],
@@ -610,14 +633,26 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         );
         break;
 
-      case "pay_bill":
+      case "pay_bill": {
+        const amount = args.amount as number;
+        if (args.confirm !== true) {
+          result =
+            `PREVIEW ONLY. This WOULD make a one-time AT&T bill payment of $${
+              typeof amount === "number" ? amount.toFixed(2) : amount
+            }` +
+            (args.payment_method ? ` using payment method "${args.payment_method}"` : "") +
+            `. This moves real money and is not reversible once submitted. No payment has been made. ` +
+            `Re-run with confirm:true to actually submit the payment.`;
+          break;
+        }
         result = await payBill(
           args.username as string,
           args.password as string,
-          args.amount as number,
+          amount,
           args.payment_method as string | undefined
         );
         break;
+      }
 
       case "get_bill_history":
         result = await getBillHistory(
